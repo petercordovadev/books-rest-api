@@ -7,6 +7,7 @@ async function main(): Promise<void> {
   const store = new BooksStore({
     dbPath: config.dbPath,
     seedPath: config.seedPath,
+    maxBooks: config.maxBooks,
   });
 
   await store.init();

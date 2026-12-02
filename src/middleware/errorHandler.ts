@@ -1,8 +1,6 @@
 import type { ErrorRequestHandler } from "express";
-import { ZodError } from "zod";
 import { isProduction } from "../config.js";
 import { AppError } from "../lib/AppError.js";
-import { formatZodIssues } from "../lib/formatZodIssues.js";
 
 interface HttpError {
   status: number;
@@ -30,17 +28,6 @@ export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
         code: error.code,
         message: error.message,
         ...(error.details === undefined ? {} : { details: error.details }),
-      },
-    });
-    return;
-  }
-
-  if (error instanceof ZodError) {
-    res.status(400).json({
-      error: {
-        code: "VALIDATION_ERROR",
-        message: "Request is invalid",
-        details: formatZodIssues(error),
       },
     });
     return;

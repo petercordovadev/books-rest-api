@@ -13,6 +13,11 @@ import { notFound } from "./middleware/notFound.js";
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const openApiPath = path.resolve(currentDirectory, "../openapi.yaml");
 
+const REDOC_VERSION = "3.2.0";
+const REDOC_BUNDLE_URL = `https://cdn.redoc.ly/redoc/v${REDOC_VERSION}/bundles/redoc.standalone.js`;
+const REDOC_BUNDLE_INTEGRITY =
+  "sha384-soePwl0x1c2YjeKh+y64SAmVdaWUku+jlcELfXN/40dlTLEP+0/c3Bn+NrkOjL19";
+
 const docsHtml = `<!doctype html>
 <html lang="en">
   <head>
@@ -22,7 +27,11 @@ const docsHtml = `<!doctype html>
   </head>
   <body>
     <redoc spec-url="/openapi.yaml"></redoc>
-    <script src="https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js"></script>
+    <script
+      src="${REDOC_BUNDLE_URL}"
+      integrity="${REDOC_BUNDLE_INTEGRITY}"
+      crossorigin="anonymous"
+    ></script>
   </body>
 </html>`;
 

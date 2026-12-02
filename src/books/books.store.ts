@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
+import { DEFAULT_MAX_BOOKS } from "../config.js";
+import { AppError } from "../lib/AppError.js";
 import { databaseSchema, type Book, type BookInput, type BookUpdate } from "./books.schema.js";
 
 interface BooksStoreOptions {
   dbPath: string;
   seedPath: string;
+  maxBooks?: number;
 }
 
 export class BooksStore {
@@ -14,11 +17,17 @@ export class BooksStore {
   private initialized = false;
   private readonly dbPath: string;
   private readonly seedPath: string;
+  private readonly maxBooks: number;
   private mutationQueue: Promise<unknown> = Promise.resolve();
 
-  constructor({ dbPath, seedPath }: BooksStoreOptions) {
+  constructor({ dbPath, seedPath, maxBooks = DEFAULT_MAX_BOOKS }: BooksStoreOptions) {
+    if (!Number.isSafeInteger(maxBooks) || maxBooks < 1) {
+      throw new RangeError(`Invalid maxBooks: expected a positive integer, received ${maxBooks}`);
+    }
+
     this.dbPath = dbPath;
     this.seedPath = seedPath;
+    this.maxBooks = maxBooks;
   }
 
   async init(): Promise<void> {
@@ -48,6 +57,14 @@ export class BooksStore {
 
   create(input: BookInput): Promise<Book> {
     return this.enqueue(async () => {
+      if (this.books.length >= this.maxBooks) {
+        throw new AppError(
+          409,
+          "BOOK_LIMIT_REACHED",
+          `Catalog capacity limit of ${this.maxBooks} books reached`,
+        );
+      }
+
       const nextBookId = this.computeNextId();
       const book: Book = { id: nextBookId, ...input };
       const nextBooks = [...this.books, book];

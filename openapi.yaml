@@ -6,7 +6,8 @@ info:
     A small, production-minded REST API for managing a book catalog.
 
     Built with Node.js, Express 5 and TypeScript. Data is persisted to a JSON
-    file using atomic writes, and every request body is validated with Zod.
+    file using atomic writes, and every request body and query parameter is
+    validated with Zod.
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
@@ -19,10 +20,32 @@ tags:
   - name: System
     description: Service metadata and health
 paths:
+  /:
+    get:
+      tags: [System]
+      summary: Service metadata
+      operationId: getServiceInfo
+      responses:
+        "200":
+          description: Basic API metadata and entry-point links
+          headers:
+            RateLimit:
+              $ref: "#/components/headers/RateLimit"
+            RateLimit-Policy:
+              $ref: "#/components/headers/RateLimitPolicy"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceInfo"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
   /health:
     get:
       tags: [System]
       summary: Health check
+      description: Lightweight readiness/liveness endpoint exempt from global rate limiting.
       operationId: getHealth
       responses:
         "200":
@@ -31,22 +54,100 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Health"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
   /api/v1/books:
     get:
       tags: [Books]
-      summary: List every book
+      summary: List books
+      description: |
+        Returns books as a JSON array. Supports optional filtering (`author`, `search`),
+        sorting (`sort`, `order`), and pagination (`page`, `limit`).
+
+        When pagination parameters are omitted, every matching book is returned.
+        `X-Total-Count` is always included; `X-Page`, `X-Limit`, and `X-Total-Pages`
+        are included whenever `page` or `limit` is provided.
       operationId: listBooks
+      parameters:
+        - name: page
+          in: query
+          required: false
+          description: 1-based page number (defaults to 1 when `limit` is specified)
+          schema:
+            type: integer
+            minimum: 1
+            example: 1
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of books per page (defaults to 20 when `page` is specified)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            example: 20
+        - name: author
+          in: query
+          required: false
+          description: Case-insensitive substring filter applied to the book author
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 120
+            example: Fitzgerald
+        - name: search
+          in: query
+          required: false
+          description: Case-insensitive substring search across title and author
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+            example: Gatsby
+        - name: sort
+          in: query
+          required: false
+          description: Field used to sort results (defaults to `id` when `order` is specified)
+          schema:
+            type: string
+            enum: [id, title, author, year]
+            example: year
+        - name: order
+          in: query
+          required: false
+          description: Sort direction (defaults to `asc`)
+          schema:
+            type: string
+            enum: [asc, desc]
+            example: desc
       responses:
         "200":
           description: A list of books
+          headers:
+            X-Total-Count:
+              $ref: "#/components/headers/XTotalCount"
+            X-Page:
+              $ref: "#/components/headers/XPage"
+            X-Limit:
+              $ref: "#/components/headers/XLimit"
+            X-Total-Pages:
+              $ref: "#/components/headers/XTotalPages"
+            RateLimit:
+              $ref: "#/components/headers/RateLimit"
+            RateLimit-Policy:
+              $ref: "#/components/headers/RateLimitPolicy"
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: "#/components/schemas/Book"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
     post:
       tags: [Books]
       summary: Create a book
@@ -66,16 +167,24 @@ paths:
               schema:
                 type: string
                 example: /api/v1/books/6
+            RateLimit:
+              $ref: "#/components/headers/RateLimit"
+            RateLimit-Policy:
+              $ref: "#/components/headers/RateLimitPolicy"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Book"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/BookLimitReached"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
   /api/v1/books/{id}:
     parameters:
       - $ref: "#/components/parameters/BookId"
@@ -86,6 +195,11 @@ paths:
       responses:
         "200":
           description: The requested book
+          headers:
+            RateLimit:
+              $ref: "#/components/headers/RateLimit"
+            RateLimit-Policy:
+              $ref: "#/components/headers/RateLimitPolicy"
           content:
             application/json:
               schema:
@@ -96,6 +210,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
     put:
       tags: [Books]
       summary: Replace a book
@@ -110,6 +226,11 @@ paths:
       responses:
         "200":
           description: Book replaced
+          headers:
+            RateLimit:
+              $ref: "#/components/headers/RateLimit"
+            RateLimit-Policy:
+              $ref: "#/components/headers/RateLimitPolicy"
           content:
             application/json:
               schema:
@@ -122,6 +243,8 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
     patch:
       tags: [Books]
       summary: Update some fields of a book
@@ -135,6 +258,11 @@ paths:
       responses:
         "200":
           description: Book updated
+          headers:
+            RateLimit:
+              $ref: "#/components/headers/RateLimit"
+            RateLimit-Policy:
+              $ref: "#/components/headers/RateLimitPolicy"
           content:
             application/json:
               schema:
@@ -147,6 +275,8 @@ paths:
           $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
     delete:
       tags: [Books]
       summary: Delete a book
@@ -154,13 +284,62 @@ paths:
       responses:
         "204":
           description: Book deleted
+          headers:
+            RateLimit:
+              $ref: "#/components/headers/RateLimit"
+            RateLimit-Policy:
+              $ref: "#/components/headers/RateLimitPolicy"
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
 components:
+  headers:
+    RateLimit:
+      description: Current quota state in IETF RateLimit draft-8 format
+      schema:
+        type: string
+        example: '"100-in-15min"; r=99; t=900'
+    RateLimitPolicy:
+      description: Active rate-limit policy in IETF RateLimit draft-8 format
+      schema:
+        type: string
+        example: '"100-in-15min"; q=100; w=900'
+    RetryAfter:
+      description: Seconds to wait before retrying after a 429 response
+      schema:
+        type: integer
+        minimum: 1
+        example: 900
+    XTotalCount:
+      description: Total number of matching books before pagination
+      schema:
+        type: integer
+        minimum: 0
+        example: 5
+    XPage:
+      description: Current 1-based page number (present when pagination is active)
+      schema:
+        type: integer
+        minimum: 1
+        example: 1
+    XLimit:
+      description: Effective page size (present when pagination is active)
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        example: 20
+    XTotalPages:
+      description: Total number of pages for the current filter and limit (present when pagination is active)
+      schema:
+        type: integer
+        minimum: 0
+        example: 1
   parameters:
     BookId:
       name: id
@@ -170,8 +349,34 @@ components:
       schema:
         type: integer
         minimum: 1
+        maximum: 9007199254740991
         example: 1
   schemas:
+    ServiceInfo:
+      type: object
+      required: [name, version, documentation, health, endpoints]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          example: Books REST API
+        version:
+          type: string
+          example: 1.0.0
+        documentation:
+          type: string
+          example: /docs
+        health:
+          type: string
+          example: /health
+        endpoints:
+          type: object
+          required: [books]
+          additionalProperties: false
+          properties:
+            books:
+              type: string
+              example: /api/v1/books
     Book:
       type: object
       required: [id, title, author, year]
@@ -180,6 +385,7 @@ components:
         id:
           type: integer
           minimum: 1
+          maximum: 9007199254740991
           example: 1
         title:
           type: string
@@ -194,7 +400,7 @@ components:
         year:
           type: integer
           minimum: 0
-          maximum: 2026
+          description: Publication year (0 through the current calendar year)
           example: 1925
     BookInput:
       type: object
@@ -214,7 +420,7 @@ components:
         year:
           type: integer
           minimum: 0
-          maximum: 2026
+          description: Publication year (0 through the current calendar year)
           example: 1999
     BookUpdate:
       type: object
@@ -234,7 +440,7 @@ components:
         year:
           type: integer
           minimum: 0
-          maximum: 2026
+          description: Publication year (0 through the current calendar year)
           example: 1999
     Health:
       type: object
@@ -280,7 +486,7 @@ components:
                     example: Title is required
   responses:
     BadRequest:
-      description: Invalid request body or route parameter
+      description: Invalid request body, malformed JSON, query parameter, or route parameter
       content:
         application/json:
           schema:
@@ -302,6 +508,16 @@ components:
             error:
               code: BOOK_NOT_FOUND
               message: Book with id 999 was not found
+    BookLimitReached:
+      description: Catalog has reached its configured MAX_BOOKS capacity limit
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: BOOK_LIMIT_REACHED
+              message: Catalog capacity limit of 1000 books reached
     PayloadTooLarge:
       description: Request body is larger than the 10 kB limit
       content:
@@ -311,9 +527,16 @@ components:
           example:
             error:
               code: PAYLOAD_TOO_LARGE
-              message: request entity too large
+              message: Request body is too large
     TooManyRequests:
       description: Rate limit exceeded
+      headers:
+        RateLimit:
+          $ref: "#/components/headers/RateLimit"
+        RateLimit-Policy:
+          $ref: "#/components/headers/RateLimitPolicy"
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
       content:
         application/json:
           schema:
@@ -322,3 +545,13 @@ components:
             error:
               code: RATE_LIMITED
               message: Too many requests, please try again later.
+    InternalServerError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: Internal server error
