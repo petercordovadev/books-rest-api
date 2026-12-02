@@ -57,6 +57,14 @@ export function createApp(service: BooksService): Express {
     app.use(morgan(config.nodeEnv === "production" ? "combined" : "dev"));
   }
 
+  app.get("/health", (_req, res) => {
+    res.json({
+      status: "ok",
+      uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
   app.use(
     rateLimit({
       windowMs: config.rateLimitWindowMs,
@@ -84,14 +92,6 @@ export function createApp(service: BooksService): Express {
       endpoints: {
         books: "/api/v1/books",
       },
-    });
-  });
-
-  app.get("/health", (_req, res) => {
-    res.json({
-      status: "ok",
-      uptime: process.uptime(),
-      timestamp: new Date().toISOString(),
     });
   });
 

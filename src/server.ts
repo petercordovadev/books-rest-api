@@ -32,8 +32,14 @@ async function main(): Promise<void> {
         process.exit(1);
       }
 
-      process.exit(0);
+      void store.flush().finally(() => {
+        process.exit(0);
+      });
     });
+
+    if (typeof server.closeIdleConnections === "function") {
+      server.closeIdleConnections();
+    }
 
     setTimeout(() => {
       console.error("Forcing shutdown after timeout.");

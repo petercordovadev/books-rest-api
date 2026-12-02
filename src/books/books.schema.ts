@@ -1,8 +1,6 @@
 import { z } from "zod";
 import { AppError } from "../lib/AppError.js";
 
-const currentYear = new Date().getFullYear();
-
 export const bookSchema = z
   .object({
     id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -12,7 +10,9 @@ export const bookSchema = z
       .number()
       .int("Year must be an integer")
       .min(0, "Year cannot be negative")
-      .max(currentYear, `Year cannot be greater than ${currentYear}`),
+      .refine((year) => year <= new Date().getFullYear(), {
+        message: "Year cannot be in the future",
+      }),
   })
   .strict();
 

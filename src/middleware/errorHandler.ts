@@ -11,15 +11,19 @@ interface HttpError {
 }
 
 function isHttpError(error: unknown): error is HttpError {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    typeof (error as { status?: unknown }).status === "number"
-  );
+  if (typeof error !== "object" || error === null || !("status" in error)) {
+    return false;
+  }
+  const status = (error as { status?: unknown }).status;
+  return typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599;
 }
 
-export const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
+export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+
   if (error instanceof AppError) {
     res.status(error.status).json({
       error: {
@@ -55,8 +59,10 @@ export const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
         ? "Malformed JSON body"
         : code === "PAYLOAD_TOO_LARGE"
           ? "Request body is too large"
-          : isProduction && error.status >= 500
-            ? "Internal server error"
+          : isProduction
+            ? error.status >= 500
+              ? "Internal server error"
+              : "Request could not be processed"
             : (error.message ?? "Request could not be processed");
 
     res.status(error.status).json({

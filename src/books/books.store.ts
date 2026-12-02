@@ -1,4 +1,5 @@
-import { copyFile, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { copyFile, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { databaseSchema, type Book, type BookInput, type BookUpdate } from "./books.schema.js";
 
@@ -9,6 +10,8 @@ interface BooksStoreOptions {
 
 export class BooksStore {
   private books: Book[] = [];
+  private lastId = 0;
+  private initialized = false;
   private readonly dbPath: string;
   private readonly seedPath: string;
   private mutationQueue: Promise<unknown> = Promise.resolve();
@@ -22,28 +25,36 @@ export class BooksStore {
     await mkdir(path.dirname(this.dbPath), { recursive: true });
     await this.ensureDatabaseExists();
     await this.load();
+    this.initialized = true;
+  }
+
+  flush(): Promise<void> {
+    return this.mutationQueue.then(
+      () => undefined,
+      () => undefined,
+    );
   }
 
   list(): Book[] {
+    this.assertInitialized();
     return this.books.map((book) => ({ ...book }));
   }
 
   findById(id: number): Book | undefined {
+    this.assertInitialized();
     const book = this.books.find((item) => item.id === id);
     return book ? { ...book } : undefined;
   }
 
   create(input: BookInput): Promise<Book> {
     return this.enqueue(async () => {
-      const book: Book = { id: this.nextId(), ...input };
-      this.books.push(book);
+      const nextBookId = this.computeNextId();
+      const book: Book = { id: nextBookId, ...input };
+      const nextBooks = [...this.books, book];
 
-      try {
-        await this.persist();
-      } catch (error) {
-        this.books.pop();
-        throw error;
-      }
+      await this.persist(nextBooks);
+      this.books = nextBooks;
+      this.lastId = nextBookId;
 
       return { ...book };
     });
@@ -59,14 +70,11 @@ export class BooksStore {
       }
 
       const updated: Book = { id, ...input };
-      this.books[index] = updated;
+      const nextBooks = [...this.books];
+      nextBooks[index] = updated;
 
-      try {
-        await this.persist();
-      } catch (error) {
-        this.books[index] = previous;
-        throw error;
-      }
+      await this.persist(nextBooks);
+      this.books = nextBooks;
 
       return { ...updated };
     });
@@ -88,14 +96,11 @@ export class BooksStore {
         year: input.year ?? current.year,
       };
 
-      this.books[index] = updated;
+      const nextBooks = [...this.books];
+      nextBooks[index] = updated;
 
-      try {
-        await this.persist();
-      } catch (error) {
-        this.books[index] = current;
-        throw error;
-      }
+      await this.persist(nextBooks);
+      this.books = nextBooks;
 
       return { ...updated };
     });
@@ -109,21 +114,25 @@ export class BooksStore {
         return undefined;
       }
 
-      const [removed] = this.books.splice(index, 1);
+      const removed = this.books[index];
 
       if (!removed) {
         return undefined;
       }
 
-      try {
-        await this.persist();
-      } catch (error) {
-        this.books.splice(index, 0, removed);
-        throw error;
-      }
+      const nextBooks = [...this.books.slice(0, index), ...this.books.slice(index + 1)];
+
+      await this.persist(nextBooks);
+      this.books = nextBooks;
 
       return { ...removed };
     });
+  }
+
+  private assertInitialized(): void {
+    if (!this.initialized) {
+      throw new Error("BooksStore must be initialized with init() before use");
+    }
   }
 
   private async ensureDatabaseExists(): Promise<void> {
@@ -155,18 +164,29 @@ export class BooksStore {
     }
 
     this.books = result.data.books;
+    this.lastId = this.books.reduce((max, book) => Math.max(max, book.id), 0);
   }
 
-  private nextId(): number {
-    return this.books.reduce((max, book) => Math.max(max, book.id), 0) + 1;
+  private computeNextId(): number {
+    const currentMax = this.books.reduce((max, book) => Math.max(max, book.id), this.lastId);
+    if (currentMax >= Number.MAX_SAFE_INTEGER) {
+      throw new Error("Maximum book id limit reached");
+    }
+    return currentMax + 1;
   }
 
-  private async persist(): Promise<void> {
-    const temporaryPath = `${this.dbPath}.tmp`;
-    const payload = `${JSON.stringify({ books: this.books }, null, 2)}\n`;
+  private async persist(books: Book[]): Promise<void> {
+    const temporaryPath = `${this.dbPath}.${process.pid}.${randomUUID()}.tmp`;
+    const payload = `${JSON.stringify({ books }, null, 2)}\n`;
 
     try {
-      await writeFile(temporaryPath, payload, "utf8");
+      const handle = await open(temporaryPath, "w", 0o600);
+      try {
+        await handle.writeFile(payload, "utf8");
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
       await rename(temporaryPath, this.dbPath);
     } catch (error) {
       await unlink(temporaryPath).catch(() => undefined);
@@ -175,6 +195,7 @@ export class BooksStore {
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    this.assertInitialized();
     const run = this.mutationQueue.then(operation, operation);
 
     this.mutationQueue = run.then(
